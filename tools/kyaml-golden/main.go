@@ -1,10 +1,13 @@
-// Writes tests/kyaml/*.kyaml and *.compact.kyaml by running
-// sigs.k8s.io/yaml/kyaml v1.6.0 on the *.yaml inputs. Run from the repo root:
+// Runs sigs.k8s.io/yaml/kyaml v1.6.0 on tests/kyaml/*.yaml and writes
+// its *.kyaml and *.compact.kyaml output to the directory given as the
+// only argument. go.mod lives here, so run it from the repo root as:
 //
-//	go run tools/kyaml-golden/main.go
+//	go -C tools/kyaml-golden run . "$PWD/kyaml-v1.6.0"
+//	diff -r -x '*.yaml' kyaml-v1.6.0 tests/kyaml
 //
-// specials.yaml's nan and inf keys stay plain in this library. After a
-// regenerate, unquote those two keys in both specials output files.
+// The output directory is resolved from tools/kyaml-golden, so pass an
+// absolute path. The checked-in fixtures differ from v1.6.0 on purpose;
+// the diff should show only the differences the README lists.
 package main
 
 import (
@@ -17,12 +20,17 @@ import (
 	"sigs.k8s.io/yaml/kyaml"
 )
 
+const inputs = "../../tests/kyaml"
+
 func main() {
-	dir := "tests/kyaml"
-	if len(os.Args) > 1 {
-		dir = os.Args[1]
+	if len(os.Args) != 2 {
+		fatal(fmt.Errorf("usage: go -C tools/kyaml-golden run . OUT_DIR"))
 	}
-	entries, err := os.ReadDir(dir)
+	out := os.Args[1]
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		fatal(err)
+	}
+	entries, err := os.ReadDir(inputs)
 	if err != nil {
 		fatal(err)
 	}
@@ -31,15 +39,15 @@ func main() {
 		if !strings.HasSuffix(name, ".yaml") {
 			continue
 		}
-		in, err := os.ReadFile(filepath.Join(dir, name))
+		in, err := os.ReadFile(filepath.Join(inputs, name))
 		if err != nil {
 			fatal(err)
 		}
 		base := strings.TrimSuffix(name, ".yaml")
-		if err := write(dir, base+".kyaml", in, false); err != nil {
+		if err := write(out, base+".kyaml", in, false); err != nil {
 			fatal(fmt.Errorf("%s: %w", name, err))
 		}
-		if err := write(dir, base+".compact.kyaml", in, true); err != nil {
+		if err := write(out, base+".compact.kyaml", in, true); err != nil {
 			fatal(fmt.Errorf("%s compact: %w", name, err))
 		}
 	}

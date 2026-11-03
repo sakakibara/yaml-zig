@@ -9,9 +9,11 @@
 //! `\` before a space keeps that space. The `\` goes only before a
 //! space written as itself.
 //!
-//! Keys are plain only when `isPlainSafe` says a flow implicit key
-//! reads back as that string. A key longer than 1024 code points, and
-//! a list or mapping used as a key, return `error.UnrepresentableScalar`.
+//! A key is plain only when `isPlainSafe` says a flow implicit key
+//! reads back as that string and it is ASCII letters, digits, and `_`,
+//! with `-`, `.`, and `/` allowed in the middle. A key longer than 1024
+//! characters as written, quotes and escapes included, and a list or
+//! mapping used as a key, return `error.UnrepresentableScalar`.
 //! Bytes that are not UTF-8 return `error.InvalidUtf8`, as `emit` does.
 //!
 //! `Value` has no comments, tags, or anchors. Aliases and merge keys
@@ -33,11 +35,6 @@ const EmitError = emitter.EmitError;
 /// Same cap as the block emitter. A hand-built tree deeper than this
 /// returns `error.NestingTooDeep`.
 const max_depth = 128;
-
-/// Fold body sits at these columns. KEP-5295's examples use four spaces
-/// of indent, plus one space YAML strips, on a line that does not open
-/// with a space.
-const fold_indent = 4;
 
 pub const KyamlOptions = struct {
     /// One line. Entries are separated by `, `, with no trailing comma
@@ -63,7 +60,7 @@ pub fn emitKyamlTyped(w: *Io.Writer, value: anytype, arena: std.mem.Allocator, o
 fn writeValue(w: *Io.Writer, v: Value, indent: usize, depth: usize, compact: bool) EmitError!void {
     switch (v) {
         .null, .bool, .int, .float => try emitter.writeDataScalar(w, v),
-        .string => |s| try writeString(w, s, !compact),
+        .string => |s| try writeString(w, s, if (compact) null else indent),
         .seq => |items| try writeSeq(w, items, indent, depth, compact),
         .map => |entries| try writeMap(w, entries, indent, depth, compact),
     }
@@ -142,39 +139,62 @@ fn writeKey(w: *Io.Writer, key: Value) EmitError!void {
     }
 }
 
+/// The length limit counts the key as written, so quotes and escapes
+/// count too.
 fn writeKeyText(w: *Io.Writer, s: []const u8) EmitError!void {
     if (!std.unicode.utf8ValidateSlice(s)) return error.InvalidUtf8;
-    const n = std.unicode.utf8CountCodepoints(s) catch return error.InvalidUtf8;
-    if (n > emitter.max_implicit_key_chars) return error.UnrepresentableScalar;
-    if (emitter.isPlainSafe(s, .{ .flow = true, .key = true })) {
-        try w.writeAll(s);
-    } else {
-        try writeString(w, s, false);
-    }
+    const plain = plainKey(s);
+    var counter: emitter.CharCounter = .{};
+    try writeKeyAs(&counter.writer, s, plain);
+    if (counter.chars > emitter.max_implicit_key_chars) return error.UnrepresentableScalar;
+    try writeKeyAs(w, s, plain);
 }
 
-fn writeString(w: *Io.Writer, s: []const u8, fold: bool) EmitError!void {
+fn writeKeyAs(w: *Io.Writer, s: []const u8, plain: bool) EmitError!void {
+    if (plain) return w.writeAll(s);
+    try writeString(w, s, null);
+}
+
+/// ASCII letters, digits, and `_`, with `-`, `.`, and `/` allowed in the
+/// middle, and only when `isPlainSafe` agrees.
+fn plainKey(s: []const u8) bool {
+    if (!emitter.isPlainSafe(s, .{ .flow = true, .key = true })) return false;
+    for (s, 0..) |c, i| {
+        switch (c) {
+            'a'...'z', 'A'...'Z', '0'...'9', '_' => {},
+            '-', '.', '/' => if (i == 0 or i == s.len - 1) return false,
+            else => return false,
+        }
+    }
+    return true;
+}
+
+/// `fold_at` is the indent of the line the string starts on; null keeps
+/// the string on one line.
+fn writeString(w: *Io.Writer, s: []const u8, fold_at: ?usize) EmitError!void {
     if (!std.unicode.utf8ValidateSlice(s)) return error.InvalidUtf8;
-    if (fold and std.mem.indexOfScalar(u8, s, '\n') != null) return writeFolded(w, s);
+    if (fold_at) |indent| {
+        if (std.mem.indexOfScalar(u8, s, '\n') != null) return writeFolded(w, s, indent + 2);
+    }
     try w.writeByte('"');
     try writeEscaped(w, s);
     try w.writeByte('"');
 }
 
-/// Flow-fold a string that contains `\n`. Each content line ends with
-/// `\`, which drops the following break and the indent. A line that
-/// opens with a space writes `\` and then that space, so the space is
-/// content. Any other line writes one space for alignment; YAML drops
-/// it. A carriage return, vertical tab, form feed, or other space-like
-/// character is escaped and does not take that prefix.
-fn writeFolded(w: *Io.Writer, s: []const u8) EmitError!void {
+/// Flow-fold a string that contains `\n`. The closing quote sits at
+/// `indent`, and each content line one column past it. A content line
+/// ends with `\`, which drops the following break and the indent. A line
+/// that opens with a space writes `\` and then that space, so the space
+/// is content. Any other line writes one space for alignment; YAML drops
+/// it. A string that ends in `\n` closes right after that line.
+fn writeFolded(w: *Io.Writer, s: []const u8, indent: usize) EmitError!void {
     try w.writeAll("\"\\\n");
     var rest = s;
     while (true) {
         const nl = std.mem.indexOfScalar(u8, rest, '\n');
         const line = if (nl) |i| rest[0..i] else rest;
         const spaces = leadingSpaces(line);
-        try w.splatByteAll(' ', fold_indent);
+        try w.splatByteAll(' ', indent);
         if (spaces > 0) {
             try w.writeByte('\\');
             try w.writeAll(line[0..spaces]);
@@ -187,8 +207,9 @@ fn writeFolded(w: *Io.Writer, s: []const u8) EmitError!void {
         try w.writeAll("\\\n");
         if (nl == null) break;
         rest = rest[nl.? + 1 ..];
+        if (rest.len == 0) break;
     }
-    try w.splatByteAll(' ', fold_indent);
+    try w.splatByteAll(' ', indent);
     try w.writeByte('"');
 }
 
@@ -221,9 +242,8 @@ fn writeEscaped(w: *Io.Writer, s: []const u8) EmitError!void {
     }
 }
 
-/// Space-like characters other than space and tab. They are escaped so
-/// a folded line does not treat them as indent, and so they are not
-/// given a `\` prefix on top of the escape.
+/// Space-like characters other than space and tab. Written raw they
+/// cannot be told apart from a space, so they are escaped.
 fn spaceLike(cp: u21) bool {
     return cp == 0xA0 or (cp >= 0x2000 and cp <= 0x200A);
 }
@@ -249,16 +269,51 @@ test "folded string keeps a newline and a leading space" {
     try expectEmit(.{ .string = "a\nb" }, false,
         \\---
         \\"\
-        \\     a\n\
-        \\     b\
-        \\    "
+        \\   a\n\
+        \\   b\
+        \\  "
     ++ "\n");
     try expectEmit(.{ .string = "a\n  b" }, false,
         \\---
         \\"\
-        \\     a\n\
-        \\    \  b\
-        \\    "
+        \\   a\n\
+        \\  \  b\
+        \\  "
+    ++ "\n");
+}
+
+test "a folded string that ends in a newline closes after that line" {
+    try expectEmit(.{ .string = "a\n" }, false,
+        \\---
+        \\"\
+        \\   a\n\
+        \\  "
+    ++ "\n");
+    try expectEmit(.{ .string = "a\n\n" }, false,
+        \\---
+        \\"\
+        \\   a\n\
+        \\   \n\
+        \\  "
+    ++ "\n");
+}
+
+test "a nested folded string is indented past its own line" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const inner = try a.dupe(Entry, &.{.{ .key = .{ .string = "d" }, .value = .{ .string = "x\ny" } }});
+    const outer = try a.dupe(Entry, &.{.{ .key = .{ .string = "b" }, .value = .{ .map = inner } }});
+    try expectEmit(.{ .map = outer }, false,
+        \\---
+        \\{
+        \\  b: {
+        \\    d: "\
+        \\       x\n\
+        \\       y\
+        \\      ",
+        \\  },
+        \\}
     ++ "\n");
 }
 
@@ -294,7 +349,46 @@ test "bytes that are not UTF-8 are an error" {
     try std.testing.expectError(error.InvalidUtf8, emitKyaml(&aw.writer, .{ .string = "a\xffb" }, .{}));
 }
 
-test "keys longer than 1024 code points are an error" {
+test "the key length limit counts quotes and escapes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const quotes = try a.alloc(u8, 600);
+    @memset(quotes, '"');
+    const fit = try a.alloc(u8, emitter.max_implicit_key_chars - 2);
+    @memset(fit, ' ');
+    const over = try a.alloc(u8, emitter.max_implicit_key_chars - 1);
+    @memset(over, ' ');
+
+    var aw: Io.Writer.Allocating = .init(std.testing.allocator);
+    defer aw.deinit();
+    const fit_entries = try a.dupe(Entry, &.{.{ .key = .{ .string = fit }, .value = .{ .int = 1 } }});
+    try emitKyaml(&aw.writer, .{ .map = fit_entries }, .{});
+    for ([_][]const u8{ quotes, over }) |key| {
+        const entries = try a.dupe(Entry, &.{.{ .key = .{ .string = key }, .value = .{ .int = 1 } }});
+        try std.testing.expectError(error.UnrepresentableScalar, emitKyaml(&aw.writer, .{ .map = entries }, .{}));
+    }
+}
+
+test "keys outside the simple ASCII set are quoted" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const entries = try a.dupe(Entry, &.{
+        .{ .key = .{ .string = "a b" }, .value = .{ .int = 1 } },
+        .{ .key = .{ .string = "x@y" }, .value = .{ .int = 1 } },
+        .{ .key = .{ .string = "-a" }, .value = .{ .int = 1 } },
+        .{ .key = .{ .string = "a#b" }, .value = .{ .int = 1 } },
+        .{ .key = .{ .string = "a." }, .value = .{ .int = 1 } },
+        .{ .key = .{ .string = "a\u{200b}b" }, .value = .{ .int = 1 } },
+        .{ .key = .{ .string = "a-b.c/d_e" }, .value = .{ .int = 1 } },
+        .{ .key = .{ .string = "_a" }, .value = .{ .int = 1 } },
+    });
+    try expectEmit(.{ .map = entries }, true, "---\n{\"a b\": 1, \"x@y\": 1, \"-a\": 1, \"a#b\": 1, \"a.\": 1, \"a\u{200b}b\": 1, a-b.c/d_e: 1, _a: 1}\n");
+}
+
+test "plain keys longer than 1024 characters are an error" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();

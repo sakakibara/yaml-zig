@@ -1,6 +1,6 @@
-//! Byte-compare of tests/kyaml. The .kyaml files are the encoder's output
-//! for these inputs, except specials.kyaml: bare `nan` and `inf` keys stay
-//! plain here. Every file is also parsed back and compared to the input value.
+//! Byte-compare of tests/kyaml. The .kyaml files are this emitter's output
+//! for these inputs; the README lists where they differ from the v1.6.0
+//! encoder. Every file is also parsed back and compared to the input value.
 
 const std = @import("std");
 const testing = std.testing;

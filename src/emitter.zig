@@ -429,7 +429,7 @@ fn fitsImplicitKey(key: Value) EmitError!bool {
 }
 
 /// A writer that only counts the Unicode characters written to it.
-const CharCounter = struct {
+pub const CharCounter = struct {
     writer: Io.Writer = .{ .vtable = &.{ .drain = drain }, .buffer = &.{} },
     chars: usize = 0,
 
