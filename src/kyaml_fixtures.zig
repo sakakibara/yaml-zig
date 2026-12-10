@@ -29,9 +29,9 @@ fn one(io: Io, dir: Io.Dir, name: []const u8) !void {
     const src = try dir.readFileAlloc(io, name, a, .limited(1 << 20));
     defer a.free(src);
     const base = name[0 .. name.len - ".yaml".len];
-    const regular_name = try std.fmt.allocPrint(a, "{s}.kyaml", .{base});
+    const regular_name = try a.print("{s}.kyaml", .{base});
     defer a.free(regular_name);
-    const compact_name = try std.fmt.allocPrint(a, "{s}.compact.kyaml", .{base});
+    const compact_name = try a.print("{s}.compact.kyaml", .{base});
     defer a.free(compact_name);
     const want = try dir.readFileAlloc(io, regular_name, a, .limited(1 << 20));
     defer a.free(want);

@@ -174,7 +174,7 @@ fn plainKey(s: []const u8) bool {
 fn writeString(w: *Io.Writer, s: []const u8, fold_at: ?usize) EmitError!void {
     if (!std.unicode.utf8ValidateSlice(s)) return error.InvalidUtf8;
     if (fold_at) |indent| {
-        if (std.mem.indexOfScalar(u8, s, '\n') != null) return writeFolded(w, s, indent + 2);
+        if (std.mem.findScalar(u8, s, '\n') != null) return writeFolded(w, s, indent + 2);
     }
     try w.writeByte('"');
     try writeEscaped(w, s);
@@ -191,7 +191,7 @@ fn writeFolded(w: *Io.Writer, s: []const u8, indent: usize) EmitError!void {
     try w.writeAll("\"\\\n");
     var rest = s;
     while (true) {
-        const nl = std.mem.indexOfScalar(u8, rest, '\n');
+        const nl = std.mem.findScalar(u8, rest, '\n');
         const line = if (nl) |i| rest[0..i] else rest;
         const spaces = leadingSpaces(line);
         try w.splatByteAll(' ', indent);
@@ -222,7 +222,13 @@ fn leadingSpaces(s: []const u8) usize {
 fn writeEscaped(w: *Io.Writer, s: []const u8) EmitError!void {
     var it: std.unicode.Utf8Iterator = .{ .bytes = s, .i = 0 };
     while (it.nextCodepointSlice()) |bytes| {
-        const cp = std.unicode.utf8Decode(bytes) catch return error.InvalidUtf8;
+        const cp = (switch (bytes.len) {
+            1 => bytes[0],
+            2 => std.unicode.utf8Decode2(bytes[0..2].*),
+            3 => std.unicode.utf8Decode3(bytes[0..3].*),
+            4 => std.unicode.utf8Decode4(bytes[0..4].*),
+            else => unreachable,
+        }) catch return error.InvalidUtf8;
         switch (cp) {
             '"' => try w.writeAll("\\\""),
             '\\' => try w.writeAll("\\\\"),
@@ -322,7 +328,7 @@ test "a folded line escapes a carriage return without a backslash prefix" {
     var aw: Io.Writer.Allocating = .init(std.testing.allocator);
     defer aw.deinit();
     try emitKyaml(&aw.writer, .{ .string = text }, .{});
-    try std.testing.expect(std.mem.indexOf(u8, aw.written(), "\\\\r") == null);
+    try std.testing.expect(std.mem.find(u8, aw.written(), "\\\\r") == null);
 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -335,7 +341,7 @@ test "a folded line escapes a non-breaking space without a backslash prefix" {
     var aw: Io.Writer.Allocating = .init(std.testing.allocator);
     defer aw.deinit();
     try emitKyaml(&aw.writer, .{ .string = text }, .{});
-    try std.testing.expect(std.mem.indexOf(u8, aw.written(), "\\\\xA0") == null);
+    try std.testing.expect(std.mem.find(u8, aw.written(), "\\\\xA0") == null);
 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
