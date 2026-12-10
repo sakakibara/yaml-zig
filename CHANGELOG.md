@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-10
+
 ### Added
 
 - `emitKyaml`, `emitKyamlStream`, and `emitKyamlTyped` write KYAML
@@ -312,7 +314,8 @@ document model, reader-backed streaming reader, and tooling.
   runnable examples (`basic`, `typed`, `stream`, `emit`, `spans`, `edit`,
   `event_stream`).
 
-[Unreleased]: https://github.com/sakakibara/yaml-zig/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/sakakibara/yaml-zig/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/sakakibara/yaml-zig/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/sakakibara/yaml-zig/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/sakakibara/yaml-zig/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/sakakibara/yaml-zig/compare/v0.4.0...v0.5.0
