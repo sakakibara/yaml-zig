@@ -1,0 +1,15 @@
+"a b": x
+"x@y": x
+"-a": x
+"a#b": x
+"a-": x
+".a": x
+"a.": x
+"/a": x
+"a\u200bb": x
+"a\u00a0b": x
+a-b.c/d: x
+_a: x
+t: x
+NaN: x
+"\u00e9t\u00e9": x

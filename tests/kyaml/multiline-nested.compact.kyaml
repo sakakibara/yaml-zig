@@ -1,0 +1,2 @@
+---
+{a: {b: {d: "line one\nline two"}, l: ["p\nq"]}}
