@@ -253,6 +253,64 @@ annotations would silently not apply.
 For tagged unions (`yaml_tag`), the discriminator key is emitted first with
 the payload's fields inline, so the output decodes back via `parseInto`.
 
+### Emit (KYAML)
+
+KYAML is the flow-style subset from KEP-5295. `emitKyaml`,
+`emitKyamlStream`, and `emitKyamlTyped` write it. The block emitter is
+unchanged.
+
+```zig
+try yaml.emitKyaml(&aw.writer, v, .{});
+try yaml.emitKyaml(&aw.writer, v, .{ .compact = true });
+```
+
+Every document starts with `---`. Mappings are `{}`, lists are `[]`, and a
+comma follows every entry unless the closing bracket sits on that entry's
+line. A list whose items are only mappings or lists keeps those brackets
+together. `compact` puts the document on one line, separates entries with
+`, `, and does not fold strings. Strings are double-quoted. A multi-line
+string is a flow fold, indented two spaces past the line it starts on: a
+trailing `\` drops the line break, `\n` keeps a newline, and `\` comes
+before a space only when that space is written as itself. A string that
+ends in a newline closes right after its last `\n\`. A key is plain only
+when `isPlainSafe` says a flow implicit key reads back as that string and
+it is ASCII letters, digits, and `_`, with `-`, `.`, and `/` allowed in the
+middle; so `yes`, `0x_`, `0123`, `a b`, and `-a` are quoted. A key longer
+than 1024 characters as written, quotes and escapes included, or a list or
+mapping used as a key, returns `error.UnrepresentableScalar`. Numbers,
+booleans, and null use `emit`'s spelling (`null`, `true`, `1.0`, `.nan`);
+as keys they are text, so they read back as strings. Bytes that are not
+UTF-8 return `error.InvalidUtf8`.
+
+`Value` has already expanded aliases and merge keys, and it does not carry
+tags or comments, so none of those are written. `tests/kyaml/` holds inputs
+and checked output. To compare that output with the
+`sigs.k8s.io/yaml/kyaml` v1.6.0 encoder, write v1.6.0's output to a
+directory and diff it against `tests/kyaml/`:
+
+```sh
+go -C tools/kyaml-golden run . "$PWD/kyaml-v1.6.0"
+diff -r -x '*.yaml' kyaml-v1.6.0 tests/kyaml
+```
+
+The only differences should be these:
+
+- Bare `nan` and `inf` keys stay plain, because this library only treats
+  `.nan` and `.inf` as floats. `t` and `NaN` stay plain too.
+- Keys that are not ASCII, such as `été`, are quoted.
+- Some characters that v1.6.0 escapes are written raw: U+00AD, U+200B,
+  and private-use characters.
+- Escapes are spelled differently. This library writes `\x07` and `\xA0`
+  where v1.6.0 writes `\a` and `\_`, uses uppercase hex, and writes `\t`
+  for a tab, which v1.6.0 writes raw outside compact mode.
+- A line of a multi-line string that starts with an escaped character,
+  such as `\r` or U+00A0, gets no `\` before the escape. v1.6.0 writes
+  one, so its output reads back with a literal backslash.
+- `0x_` and `0b_` keys are quoted, because YAML 1.1 readers, including
+  this library with `.schema = .yaml11`, read them as integers.
+- Invalid UTF-8 returns `error.InvalidUtf8`, and a key over 1024 characters
+  as written returns `error.UnrepresentableScalar`.
+
 ### Document model (lossless editing)
 
 Parse a YAML file, edit values in place, and emit byte-identical output
@@ -567,6 +625,9 @@ mapping's keys; keys already present in the local mapping win. Set
 | `emit(w, value, options)` | Emit one `Value` as block YAML. |
 | `emitStream(w, values, options)` | Emit a slice of documents, `---`-separated. |
 | `emitTyped(w, value, arena, options)` | Emit a typed value, honoring annotations and hooks. |
+| `emitKyaml(w, value, options)` | Emit one `Value` as KYAML. |
+| `emitKyamlStream(w, values, options)` | Emit every document as KYAML, each with a `---` header. |
+| `emitKyamlTyped(w, value, arena, options)` | Emit a typed value as KYAML. |
 | `cookScalarText(arena, src, event)` | Cook a scalar event to its presentation text. |
 | `tagOf(schema, plain)` | Name the type a schema's grammar gives a plain scalar. |
 | `isPlainSafe(s, context)` | Whether `s` can be written as a plain scalar - a value or an implicit key, in block or flow context - and read back as this string by the readers `emit` accounts for; a non-breaking release may only make it stricter. |
@@ -604,7 +665,7 @@ mapping's keys; keys already present in the local mapping win. Set
 
 `Value`, `Entry`, `Span`, `Spans`, `Schema`, `Tag`, `Scanner`, `Token`,
 `TokenKind`, `ScalarStyle`, `Parser`, `Event`, `EventKind`, `ParseOptions`,
-`EmitOptions`, `Diagnostic`, `Error`, `ReaderError`, `DecodeError`,
+`EmitOptions`, `KyamlOptions`, `Diagnostic`, `Error`, `ReaderError`, `DecodeError`,
 `EmitError`, `Document`, `DocumentError`, `EventReader`, `ValueStream`,
 `StreamError`.
 
