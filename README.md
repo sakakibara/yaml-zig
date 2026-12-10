@@ -303,6 +303,11 @@ The only differences should be these:
 - Escapes are spelled differently. This library writes `\x07` and `\xA0`
   where v1.6.0 writes `\a` and `\_`, uses uppercase hex, and writes `\t`
   for a tab, which v1.6.0 writes raw outside compact mode.
+- A line of a multi-line string that starts with an escaped character,
+  such as `\r` or U+00A0, gets no `\` before the escape. v1.6.0 writes
+  one, so its output reads back with a literal backslash.
+- `0x_` and `0b_` keys are quoted, because YAML 1.1 readers, including
+  this library with `.schema = .yaml11`, read them as integers.
 - Invalid UTF-8 returns `error.InvalidUtf8`, and a key over 1024 characters
   as written returns `error.UnrepresentableScalar`.
 
