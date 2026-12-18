@@ -67,7 +67,7 @@ const cfg = try yaml.parseInto(Config, arena, src, .{});
 Requires Zig 0.16; see [Compatibility](#compatibility).
 
 ```sh
-zig fetch --save git+https://github.com/sakakibara/yaml-zig
+zig fetch --save git+https://github.com/sakakibara/yaml-zig#v0.5.1
 ```
 
 In `build.zig`:
